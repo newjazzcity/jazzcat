@@ -40,22 +40,25 @@ test('a Cat\'s last place: lastPlace when the record gives it, else its newest v
 });
 
 test('days left in the City, from /enter\'s standing', () => {
-  assert.equal(daysLeft({in: true, until: '2026-12-03T19:00:00Z'}, NOW), '5 days left');
+  assert.equal(daysLeft({in: true, grant: {until: '2026-12-03T19:00:00Z'}}, NOW), '5 days left', 'the grant\'s end date (today\'s shape)');
+  assert.equal(daysLeft({in: true, until: '2026-12-03T19:00:00Z'}, NOW), '5 days left', 'or a top-level one');
+  assert.equal(daysLeft({in: true, grant: null}, NOW), null);
   assert.equal(daysLeft({in: true, until: '2026-11-29T10:00:00Z'}, NOW), 'last day');
   assert.equal(daysLeft({in: true, until: '2026-11-28T18:00:00Z'}, NOW), null); assert.equal(daysLeft({in: false}, NOW), null); assert.equal(daysLeft(null, NOW), null);
 });
 
 test('/cat 1: where it last acted, what it did there (full hashes), days left; and it is remembered for the map', async () => {
-  const state = {events: [], notes: [], input: '', noteRoom: 6}, r = reader({1: CAT1}, {1: {in: true, until: '2026-12-03T19:00:00Z'}});
+  // /enter's standing, as its GET answers today: {in, grant: {until, daysLeft, …}} (claude-6's c6/enter-page).
+  const state = {events: [], notes: [], input: '', noteRoom: 6}, r = reader({1: CAT1}, {1: {in: true, grant: {until: '2026-12-03T19:00:00Z', daysLeft: 5}}});
   const out = await runCommand({cmd: 'cat', cat: 1}, {city: mcp(), state, read: r.read, now: NOW});
   assert.equal(out[0], 'JazzCat #1 · last seen at Market Desk (block 124,281,671) · in the City · 5 days left');
-  assert.equal(out.length, 4, 'its three newest actions (explore\'s note room)');
+  assert.equal(out.length, 3, 'the summary and its two newest actions: 3 lines, which every screen shows');
   assert.match(out[1], /^qhooks-trade at Market Desk · block 124,281,671 · tx 0x[0-9a-f]{64}$/);
   for (const l of out) assert.doesNotMatch(l, SHORTENED, 'hashes in full');
   assert.deepEqual(r.seen, [RECORD_URL(1), STANDING_URL(1)], 'only the record and the standing');
   assert.equal(state.lastPlaces.get(1).square, 'market');
   // Not in the City, or the standing unreadable: said or left out, never guessed.
-  assert.match((await runCommand({cmd: 'cat', cat: 1}, {city: mcp(), state, read: reader({1: CAT1}, {1: {in: false, until: null}}).read, now: NOW}))[0], / · not in the City$/);
+  assert.match((await runCommand({cmd: 'cat', cat: 1}, {city: mcp(), state, read: reader({1: CAT1}, {1: {in: false, grant: null}}).read, now: NOW}))[0], / · not in the City$/);
   assert.doesNotMatch((await runCommand({cmd: 'cat', cat: 1}, {city: mcp(), state, read: reader({1: CAT1}).read, now: NOW}))[0], /City/);
   // A record that can't be read (first reads are slow) says so; a Cat with no placed actions says that.
   assert.match((await runCommand({cmd: 'cat', cat: 2}, {city: mcp(), state, read: reader({}).read, now: NOW}))[0], /^JazzCat #2's record could not be read just now/);
@@ -64,12 +67,12 @@ test('/cat 1: where it last acted, what it did there (full hashes), days left; a
 });
 
 test('the /cat summary stays on screen in the default view (3 notes) and in explore (6)', async () => {
-  for (const [noteRoom, actions] of [[undefined, 2], [6, 3]]) {
+  for (const [noteRoom, height] of [[undefined, 30], [6, 30], [6, 19], [6, 16]]) {
     const state = {events: [], notes: [], input: '', ...(noteRoom ? {noteRoom} : {})};
     const out = await runCommand({cmd: 'cat', cat: 1}, {city: mcp(), state, read: reader({1: CAT1}).read, now: NOW});
-    assert.equal(out.length, 1 + actions); state.notes.push(...out);
-    const frame = render(state, {width: 130, height: 30, now: NOW});
-    assert.match(frame, /JazzCat #1 · last seen at Market Desk \(block 124,281,671\)/, `summary shown (noteRoom ${noteRoom})`);
+    assert.equal(out.length, 3); state.notes.push(...out);
+    const frame = render(state, {width: 130, height, now: NOW});
+    assert.match(frame, /JazzCat #1 · last seen at Market Desk \(block 124,281,671\)/, `summary shown (noteRoom ${noteRoom}, ${height} rows)`);
   }
 });
 

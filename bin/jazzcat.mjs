@@ -454,7 +454,9 @@ async function cityCmd(args) {
   const out = process.stdout, draw = () => { try { out.write('\x1b[H\x1b[2J' + C.render(state, {width: out.columns || 80, height: out.rows || 24})); }
     catch (e) { state.events = state.events.slice(1); out.write('\x1b[H\x1b[2JCould not draw a frame (' + C.clean(String(e.message)).slice(0, 80) + '); retrying.\n'); } };
   // --once: the house Cats' record places too, the same way live or from a fixture; live, at most 10 s (records are slow).
-  if (once) { await Promise.race([C.readLastPlaces(C.HOUSE_CATS, {city, state, read}), new Promise(r => setTimeout(r, fixture ? 20000 : 10000).unref())]); console.log(C.render(state, {width: out.columns || 80, height: out.rows || 24})); return; }
+  // It exits once the frame is written, so a read still running (a stalled city_map, a slow record) can't hold it open.
+  if (once) { await Promise.race([C.readLastPlaces(C.HOUSE_CATS, {city, state, read}), new Promise(r => setTimeout(r, fixture ? 20000 : 10000).unref())]);
+    out.write(C.render(state, {width: out.columns || 80, height: out.rows || 24}) + '\n', () => process.exit(0)); return; }
   out.write('\x1b[?1049h\x1b[?25l'); // the alternate screen, no cursor
   // The terminal comes back on every way out: Ctrl-C, /quit, SIGTERM, SIGHUP, a crash (review 11-28).
   let restored = false; const restore = () => { if (!restored) { restored = true; out.write('\x1b[?25h\x1b[?1049l'); } };
