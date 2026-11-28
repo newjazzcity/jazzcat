@@ -1,0 +1,53 @@
+{
+ "schema": "njc-cat-record/v1",
+ "cat": 1,
+ "wallet": "0x1479bE07E26976Fd712db34f7Bc1B8Ac523f806e",
+ "observedAt": "2026-11-28T18:36:07.896Z",
+ "walletActions": {
+  "source": "transactions from this Cat's own Robinhood Chain wallet, sent by its holder through the wallet: house-recorded hashes plus every qHooks trade the wallet made since 2026-11-27 (found from the router's Swap events), each re-verified on chain at read (qHooks Swap and Referral events, Approval, Transfer); only what the chain shows is listed",
+  "count": 5,
+  "verified": 5,
+  "actions": [
+   {
+    "tx": "0x850498aa8dcd45f1c59eb8d93d1d6bc58712e484d136442007becb1a875266d7",
+    "kind": "payment",
+    "note": "JazzCat #1 paid qHooks 6.1 USDG from its own wallet (KB order 2026-11-27)",
+    "place": "bank-of-music",
+    "block": 123987788,
+    "verified": true
+   },
+   {
+    "tx": "0x4ac51f6aa31183f87eb13dab5a4857f16a92f5e3b6d4921f86c37357636ecd59",
+    "kind": "approval",
+    "note": "JazzCat #1's first trade from its own wallet through qHooks (M1): approve USDG to the qHooks router",
+    "place": "bank-of-music",
+    "block": 124077471,
+    "verified": true
+   },
+   {
+    "tx": "0x9edcad53b4edd31b0dd71e93cc7089a77ff7667303901bf22e667e065a5b7c19",
+    "kind": "qhooks-trade",
+    "note": "JazzCat #1's first trade from its own wallet through qHooks (M1): sell USDG for ETH",
+    "place": "market-desk",
+    "block": 124077487,
+    "verified": true
+   },
+   {
+    "tx": "0x8d4cd5a50aca8dc81667ed76fb0c37cfbe28d779c8100789befd2139f5d6135c",
+    "kind": "qhooks-trade",
+    "note": "JazzCat #1's first trade from its own wallet through qHooks (M1): buy $JAZZ with the ETH",
+    "place": "market-desk",
+    "block": 124077524,
+    "verified": true
+   },
+   {
+    "tx": "0x2098b5db3cbfad04e661636ae702cb64aa5461caf9a45b76c0fbb9b436ad645c",
+    "kind": "qhooks-trade",
+    "note": "Found on chain: a trade this Cat's own wallet made through qHooks",
+    "place": "market-desk",
+    "block": 124281671,
+    "verified": true
+   }
+  ]
+ }
+}
