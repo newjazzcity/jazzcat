@@ -51,14 +51,14 @@ test('/cat 1: where it last acted, what it did there (full hashes), days left; a
   // /enter's standing, as its GET answers today: {in, grant: {until, daysLeft, …}} (claude-6's c6/enter-page).
   const state = {events: [], notes: [], input: '', noteRoom: 6}, r = reader({1: CAT1}, {1: {in: true, grant: {until: '2026-12-03T19:00:00Z', daysLeft: 5}}});
   const out = await runCommand({cmd: 'cat', cat: 1}, {city: mcp(), state, read: r.read, now: NOW});
-  assert.equal(out[0], 'JazzCat #1 · last seen at Market Desk (block 124,281,671) · in the City · 5 days left');
-  assert.equal(out.length, 3, 'the summary and its two newest actions: 3 lines, which every screen shows');
-  assert.match(out[1], /^qhooks-trade at Market Desk · block 124,281,671 · tx 0x[0-9a-f]{64}$/);
+  assert.deepEqual(out.slice(0, 2), ['JazzCat #1 · in the City, 5 days left · last seen at Market Desk (block 124,281,671)', 'qhooks-trade at Market Desk · block 124,281,671']);
+  assert.match(out[2], /^tx 0x[0-9a-f]{64}$/, 'the action\'s tx, in full, on its own line');
+  assert.equal(out.length, 3, '3 lines, which every screen shows');
   for (const l of out) assert.doesNotMatch(l, SHORTENED, 'hashes in full');
   assert.deepEqual(r.seen, [RECORD_URL(1), STANDING_URL(1)], 'only the record and the standing');
-  assert.equal(state.lastPlaces.get(1).square, 'market');
+  assert.equal(squareOf(state.lastPlaces.get(1), state.places), 'market');
   // Not in the City, or the standing unreadable: said or left out, never guessed.
-  assert.match((await runCommand({cmd: 'cat', cat: 1}, {city: mcp(), state, read: reader({1: CAT1}, {1: {in: false, grant: null}}).read, now: NOW}))[0], / · not in the City$/);
+  assert.match((await runCommand({cmd: 'cat', cat: 1}, {city: mcp(), state, read: reader({1: CAT1}, {1: {in: false, grant: null}}).read, now: NOW}))[0], /^JazzCat #1 · not in the City · last seen at Market Desk/);
   assert.doesNotMatch((await runCommand({cmd: 'cat', cat: 1}, {city: mcp(), state, read: reader({1: CAT1}).read, now: NOW}))[0], /City/);
   // A record that can't be read (first reads are slow) says so; a Cat with no placed actions says that.
   assert.match((await runCommand({cmd: 'cat', cat: 2}, {city: mcp(), state, read: reader({}).read, now: NOW}))[0], /^JazzCat #2's record could not be read just now/);
@@ -74,11 +74,22 @@ test('the /cat summary stays on screen in the default view (3 notes) and in expl
     const frame = render(state, {width: 130, height, now: NOW});
     assert.match(frame, /JazzCat #1 · last seen at Market Desk \(block 124,281,671\)/, `summary shown (noteRoom ${noteRoom}, ${height} rows)`);
   }
+  // At 80 columns: the days left and the full tx hash both show (Codex review round 3).
+  const state = {events: [], notes: [], input: ''};
+  state.notes.push(...await runCommand({cmd: 'cat', cat: 1}, {city: mcp(), state, read: reader({1: CAT1}, {1: {in: true, grant: {until: '2026-12-03T19:00:00Z'}}}).read, now: NOW}));
+  const f80 = render(state, {width: 80, height: 24, now: NOW});
+  assert.match(f80, /JazzCat #1 · in the City, 5 days left · last seen at Market Desk/); assert.match(f80, /tx 0x[0-9a-f]{64}/, 'the hash whole at 80 columns');
+});
+
+test('/cat names the action that set the last place, from the record\'s lastPlace (e.g. a released City Job)', async () => {
+  const tx = '0x' + 'c'.repeat(64), rec = {...CAT1, lastPlace: {id: 'city-jobs', map: 'gig-board', name: 'Jobs', kind: 'job-released', tx, block: 125000000}};
+  const out = await runCommand({cmd: 'cat', cat: 1}, {city: mcp(), state: {events: [], notes: [], input: ''}, read: reader({1: rec}).read, now: NOW});
+  assert.deepEqual(out, ['JazzCat #1 · last seen at Jobs (block 125,000,000)', 'job-released at Jobs · block 125,000,000', `tx ${tx}`], 'not the older Market Desk trades');
 });
 
 test('the map draws a Cat at its record\'s last place (dim), unless the feed already shows it', () => {
   const state = {events: [], notes: [], input: ''};
-  rememberPlace(state, 1, CAT1, IDX);
+  rememberPlace(state, 1, CAT1); state.places = IDX;
   const frame = render(state, {width: 100, height: 30, now: NOW}), rows = frame.split('\n');
   const nameRow = rows.findIndex(l => l.includes('Market Desk')), col = rows[nameRow].indexOf('Market Desk');
   assert.ok(rows[nameRow + 1].slice(col - 1, col + 16).includes('~#1'), 'under Market Desk: ~#1');
@@ -91,9 +102,13 @@ test('the map draws a Cat at its record\'s last place (dim), unless the feed alr
 test('the house Cats\' background read fills the map; a failed read keeps what was there', async () => {
   const state = {events: [], notes: [], input: ''};
   await readLastPlaces([1, 2, 3], {city: mcp(), state, read: reader({1: CAT1}).read});
-  assert.deepEqual([...state.lastPlaces.keys()], [1]); assert.equal(state.lastPlaces.get(1).name, 'Market Desk');
+  assert.deepEqual([...state.lastPlaces.keys()], [1]); assert.equal(squareOf(state.lastPlaces.get(1), state.places), 'market');
   await readLastPlaces([1], {city: mcp(), state, read: reader({}).read});
-  assert.equal(state.lastPlaces.get(1).square, 'market', 'still there after a failed read');
+  assert.equal(squareOf(state.lastPlaces.get(1), state.places), 'market', 'still there after a failed read');
+  // Records don't wait for city_map: with city_map stalled, the record still lands (Codex review round 3).
+  const slow = {events: [], notes: [], input: ''}, stalled = {call: () => new Promise(() => {})};
+  await Promise.race([readLastPlaces([1], {city: stalled, state: slow, read: reader({1: CAT1}).read}), new Promise(r => setTimeout(r, 200))]);
+  assert.equal(slow.lastPlaces?.get(1)?.id, 'market-desk', 'landed before city_map answered');
 });
 
 test('the CLI, offline with a fixture: --once places Cat #1 at Market Desk from its record', () => {
