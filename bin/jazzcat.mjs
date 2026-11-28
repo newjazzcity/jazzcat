@@ -453,7 +453,8 @@ async function cityCmd(args) {
   // A frame that can't be drawn says so on a plain line and drops the newest events (the likely cause), never piling up notes.
   const out = process.stdout, draw = () => { try { out.write('\x1b[H\x1b[2J' + C.render(state, {width: out.columns || 80, height: out.rows || 24})); }
     catch (e) { state.events = state.events.slice(1); out.write('\x1b[H\x1b[2JCould not draw a frame (' + C.clean(String(e.message)).slice(0, 80) + '); retrying.\n'); } };
-  if (once) { if (fixture?.records) await C.readLastPlaces(C.HOUSE_CATS, {city, state, read}); console.log(C.render(state, {width: out.columns || 80, height: out.rows || 24})); return; }
+  // --once: the house Cats' record places too, the same way live or from a fixture; live, at most 10 s (records are slow).
+  if (once) { await Promise.race([C.readLastPlaces(C.HOUSE_CATS, {city, state, read}), new Promise(r => setTimeout(r, fixture ? 20000 : 10000).unref())]); console.log(C.render(state, {width: out.columns || 80, height: out.rows || 24})); return; }
   out.write('\x1b[?1049h\x1b[?25l'); // the alternate screen, no cursor
   // The terminal comes back on every way out: Ctrl-C, /quit, SIGTERM, SIGHUP, a crash (review 11-28).
   let restored = false; const restore = () => { if (!restored) { restored = true; out.write('\x1b[?25h\x1b[?1049l'); } };
@@ -467,8 +468,10 @@ async function cityCmd(args) {
     if (k?.name === 'return') {
       const c = C.parseCommand(state.input); state.input = '';
       if (c?.cmd === 'quit') return leave(0);
-      try { if (c?.cmd === 'cat') { state.notes.push(`Reading JazzCat #${c.cat}'s record…`); draw(); }
-        state.notes.push(...await C.runCommand(c, {city, state, explore, read})); } catch (e) { state.notes.push('Could not: ' + String(e.message || e).slice(0, 120)); }
+      // /cat shows a placeholder while the record is read (it can take seconds); the answer replaces it.
+      const wait = c?.cmd === 'cat' ? `Reading JazzCat #${c.cat}'s record…` : null;
+      try { if (wait) { state.notes.push(wait); draw(); }
+        const ans = await C.runCommand(c, {city, state, explore, read}); if (wait) state.notes = state.notes.filter(n => n !== wait); state.notes.push(...ans); } catch (e) { state.notes.push('Could not: ' + String(e.message || e).slice(0, 120)); }
       state.notes = state.notes.slice(-6);
     } else if (k?.name === 'backspace') state.input = state.input.slice(0, -1);
     else if (ch && !k?.ctrl && !k?.meta && ch.length === 1 && ch >= ' ') state.input += ch;

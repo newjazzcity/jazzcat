@@ -46,10 +46,10 @@ test('days left in the City, from /enter\'s standing', () => {
 });
 
 test('/cat 1: where it last acted, what it did there (full hashes), days left; and it is remembered for the map', async () => {
-  const state = {events: [], notes: [], input: ''}, r = reader({1: CAT1}, {1: {in: true, until: '2026-12-03T19:00:00Z'}});
+  const state = {events: [], notes: [], input: '', noteRoom: 6}, r = reader({1: CAT1}, {1: {in: true, until: '2026-12-03T19:00:00Z'}});
   const out = await runCommand({cmd: 'cat', cat: 1}, {city: mcp(), state, read: r.read, now: NOW});
   assert.equal(out[0], 'JazzCat #1 · last seen at Market Desk (block 124,281,671) · in the City · 5 days left');
-  assert.equal(out.length, 4, 'its three newest actions');
+  assert.equal(out.length, 4, 'its three newest actions (explore\'s note room)');
   assert.match(out[1], /^qhooks-trade at Market Desk · block 124,281,671 · tx 0x[0-9a-f]{64}$/);
   for (const l of out) assert.doesNotMatch(l, SHORTENED, 'hashes in full');
   assert.deepEqual(r.seen, [RECORD_URL(1), STANDING_URL(1)], 'only the record and the standing');
@@ -61,6 +61,16 @@ test('/cat 1: where it last acted, what it did there (full hashes), days left; a
   assert.match((await runCommand({cmd: 'cat', cat: 2}, {city: mcp(), state, read: reader({}).read, now: NOW}))[0], /^JazzCat #2's record could not be read just now/);
   assert.equal((await runCommand({cmd: 'cat', cat: 2}, {city: mcp(), state, read: reader({2: {walletActions: {actions: []}}}).read, now: NOW}))[0], 'JazzCat #2 · no place on its record yet');
   assert.match((await runCommand({cmd: 'cat', cat: 6000}, {city: mcp(), state, read: reader({}).read, now: NOW}))[0], /^No JazzCat #6000/);
+});
+
+test('the /cat summary stays on screen in the default view (3 notes) and in explore (6)', async () => {
+  for (const [noteRoom, actions] of [[undefined, 2], [6, 3]]) {
+    const state = {events: [], notes: [], input: '', ...(noteRoom ? {noteRoom} : {})};
+    const out = await runCommand({cmd: 'cat', cat: 1}, {city: mcp(), state, read: reader({1: CAT1}).read, now: NOW});
+    assert.equal(out.length, 1 + actions); state.notes.push(...out);
+    const frame = render(state, {width: 130, height: 30, now: NOW});
+    assert.match(frame, /JazzCat #1 · last seen at Market Desk \(block 124,281,671\)/, `summary shown (noteRoom ${noteRoom})`);
+  }
 });
 
 test('the map draws a Cat at its record\'s last place (dim), unless the feed already shows it', () => {
