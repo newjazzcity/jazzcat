@@ -411,7 +411,8 @@ async function recipesCmd(args) {
 //   --explore  preview, off by default: /look <place> says what is at a place now (city_map + the live feed), /go cat N
 //              follows one Cat (/go off stops). Read only, like the rest.
 //   --go <N>   start following JazzCat #N (implies --explore); in line mode, print only that Cat's lines
-// JAZZCAT_CITY_FIXTURE=<file with {economy, tail}> reads that instead of the network (tests).
+// /cat N: where a Cat last acted, what it did, its days left in the City (its record + /enter standing; read only).
+// JAZZCAT_CITY_FIXTURE=<file with {economy, tail, records?, standing?, cityMap?}> reads that instead of the network (tests).
 async function cityCmd(args) {
   const C = await import('../lib/city.js'), {NewJazzCity} = await import('../lib/sdk.js');
   const once = args.includes('--once'), lineMode = args.includes('--line') || !process.stdout.isTTY;
@@ -421,7 +422,11 @@ async function cityCmd(args) {
   const fixture = process.env.JAZZCAT_CITY_FIXTURE ? JSON.parse(fs.readFileSync(process.env.JAZZCAT_CITY_FIXTURE, 'utf8')) : null;
   const get = async url => fixture ? (url.startsWith(C.ECONOMY_URL) ? fixture.economy : fixture.tail)
     : (await fetch(url, {headers: {'user-agent': 'jazzcat-city/1'}, signal: AbortSignal.timeout(20000)})).json();
-  const city = new NewJazzCity({timeoutMs: 60_000});
+  // Records and City standings (/cat N, the house Cats' last places): from the fixture when testing, else the network.
+  const read = fixture ? async url => { const r = url.match(/\/cat\/(\d+)\/record$/), st = url.match(/[?&]cat=(\d+)$/);
+    const v = r ? fixture.records?.[r[1]] : st ? fixture.standing?.[st[1]] : null; if (v == null) throw Error('404'); return v; } : C.readJson;
+  // Offline with a fixture: city_map from it when given, any other MCP call fails at once (never the network).
+  const city = fixture ? {call: async name => { if (name === 'city_map' && fixture.cityMap) return fixture.cityMap; throw Error('offline (fixture)'); }} : new NewJazzCity({timeoutMs: 60_000});
   const econ = await get(C.ECONOMY_URL);
   const state = {events: C.mergeEvents([], econ.events || []), head: econ.asOfBlock, notes: [], input: '', ...(explore ? {noteRoom: 6} : {})};
   let from = Number(econ.asOfBlock || 0), printed = new Set();
@@ -432,7 +437,7 @@ async function cityCmd(args) {
       if (explore && !lineMode) state.notes = [...state.notes, ...C.followStep(state)].slice(-6); } catch {}
   };
   await pull();
-  if (goCat) state.notes.push(...await C.runCommand({cmd: 'go-cat', cat: goCat}, {city, state, explore}));
+  if (goCat) state.notes.push(...await C.runCommand({cmd: 'go-cat', cat: goCat}, {city, state, explore, read}));
   const mine = e => !state.follow || e.token === state.follow.cat; // line mode: only the followed Cat's lines
   const stamp = C.hhmm;
   if (lineMode) {
@@ -448,7 +453,7 @@ async function cityCmd(args) {
   // A frame that can't be drawn says so on a plain line and drops the newest events (the likely cause), never piling up notes.
   const out = process.stdout, draw = () => { try { out.write('\x1b[H\x1b[2J' + C.render(state, {width: out.columns || 80, height: out.rows || 24})); }
     catch (e) { state.events = state.events.slice(1); out.write('\x1b[H\x1b[2JCould not draw a frame (' + C.clean(String(e.message)).slice(0, 80) + '); retrying.\n'); } };
-  if (once) { console.log(C.render(state, {width: out.columns || 80, height: out.rows || 24})); return; }
+  if (once) { if (fixture?.records) await C.readLastPlaces(C.HOUSE_CATS, {city, state, read}); console.log(C.render(state, {width: out.columns || 80, height: out.rows || 24})); return; }
   out.write('\x1b[?1049h\x1b[?25l'); // the alternate screen, no cursor
   // The terminal comes back on every way out: Ctrl-C, /quit, SIGTERM, SIGHUP, a crash (review 11-28).
   let restored = false; const restore = () => { if (!restored) { restored = true; out.write('\x1b[?25h\x1b[?1049l'); } };
@@ -462,13 +467,17 @@ async function cityCmd(args) {
     if (k?.name === 'return') {
       const c = C.parseCommand(state.input); state.input = '';
       if (c?.cmd === 'quit') return leave(0);
-      try { state.notes.push(...await C.runCommand(c, {city, state, explore})); } catch (e) { state.notes.push('Could not: ' + String(e.message || e).slice(0, 120)); }
+      try { if (c?.cmd === 'cat') { state.notes.push(`Reading JazzCat #${c.cat}'s record…`); draw(); }
+        state.notes.push(...await C.runCommand(c, {city, state, explore, read})); } catch (e) { state.notes.push('Could not: ' + String(e.message || e).slice(0, 120)); }
       state.notes = state.notes.slice(-6);
     } else if (k?.name === 'backspace') state.input = state.input.slice(0, -1);
     else if (ch && !k?.ctrl && !k?.meta && ch.length === 1 && ch >= ' ') state.input += ch;
     draw();
   });
   draw(); setInterval(async () => { await pull(); draw(); }, 5000);
+  // The house Cats stand at their record's last place (a record read takes seconds, so this runs in the background).
+  const places = () => C.readLastPlaces(C.HOUSE_CATS, {city, state, read}).then(draw).catch(() => {});
+  places(); setInterval(places, C.RECORD_EVERY_MS);
 }
 
 const [cmd, ...rest] = process.argv.slice(2);
