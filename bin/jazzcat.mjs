@@ -240,7 +240,10 @@ async function holderIntake(token) {
     projects: 'Which projects or communities do you like?',
   };
   say('\nYour Cat can reflect you. The profile is private to this holder and Cat. Apps you authorize for profile access can read it. You can edit or delete it any time.');
-  clearTerminalInput();
+  // Readline keeps a kill ring separate from its history. Discard the token reader
+  // so terminal editing cannot bring any part of a credential into a profile answer.
+  closeInput();
+  input = null;
   let start;
   do {
     start = await ask('Answer five short questions now? (y/N) ');
