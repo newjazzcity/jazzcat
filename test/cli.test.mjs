@@ -15,7 +15,7 @@ const tmp = () => mkdtempSync(join(tmpdir(), 'jazzcat-cli-'));
 // Every run gets a temporary HOME, an empty PATH and no CODEX_HOME/APPDATA unless a test sets them: the one command
 // writes agent configs, so a test must never reach this machine's own.
 const SAFE = () => ({HOME: tmp(), PATH: tmp(), CODEX_HOME: '', APPDATA: '', JAZZCAT_SKILL_URL: 'http://127.0.0.1:9/none'});
-const run = (args, opts = {}) => spawnSync(process.execPath, [BIN, ...args], {encoding: 'utf8', timeout: 30000, ...opts, env: {...process.env, ...SAFE(), ...(opts.env || {})}});
+const run = (args, opts = {}) => spawnSync(process.execPath, [BIN, '--dev', ...args], {encoding: 'utf8', timeout: 30000, ...opts, env: {...process.env, ...SAFE(), ...(opts.env || {})}});
 
 test('help, url and an unknown command', () => {
   const h = run(['help']); assert.equal(h.status, 0); assert.match(h.stderr, /npx jazzcat connect <client>/); assert.match(h.stderr, /npx jazzcat --dry-run/); assert.match(h.stderr, /jazzcat proof <file>/); assert.match(h.stderr, /jazzcat recipes/);
@@ -71,7 +71,7 @@ test('proof: usage, a missing file, and a file looked up in a (local) register',
 import {spawn} from 'node:child_process';
 function require_spawn(args, env) {
   return new Promise(resolve => {
-    const c = spawn(process.execPath, [BIN, ...args], {env: {...process.env, ...SAFE(), ...env}});
+    const c = spawn(process.execPath, [BIN, '--dev', ...args], {env: {...process.env, ...SAFE(), ...env}});
     let stdout = '', stderr = ''; c.stdout.on('data', d => { stdout += d; }); c.stderr.on('data', d => { stderr += d; });
     c.on('close', status => resolve({status, stdout, stderr}));
   });
@@ -166,7 +166,7 @@ test('one command never overwrites a different entry, skips the skill with --no-
 // each agent, checked against the agent server first, never printed, user-level configs only. The agent server is a stub.
 function spawnIn(args, env, input) {
   return new Promise(resolve => {
-    const c = spawn(process.execPath, [BIN, ...args], {env: {...process.env, ...SAFE(), ...env}});
+    const c = spawn(process.execPath, [BIN, '--dev', ...args], {env: {...process.env, ...SAFE(), ...env}});
     let stdout = '', stderr = ''; c.stdout.on('data', d => { stdout += d; }); c.stderr.on('data', d => { stderr += d; });
     c.on('close', status => resolve({status, stdout, stderr})); c.stdin.end(input);
   });
@@ -323,7 +323,7 @@ test('the bridge sends x-njc-actions: on only with --actions', async () => {
     for (const extra of [['--actions'], []]) {
       // async spawn: spawnSync would block this process, and with it the server answering the bridge
       const stdout = await new Promise((resolve, reject) => {
-        const c = spawn(process.execPath, [BIN, 'mcp', ...extra], {env: {...process.env, ...SAFE(), JAZZCAT_MCP_URL: url}});
+        const c = spawn(process.execPath, [BIN, '--dev', 'mcp', ...extra], {env: {...process.env, ...SAFE(), JAZZCAT_MCP_URL: url}});
         let o = ''; c.stdout.on('data', d => { o += d; }); c.on('error', reject); c.on('close', () => resolve(o));
         c.stdin.end(JSON.stringify({jsonrpc: '2.0', id: 1, method: 'tools/list', params: {}}) + '\n');
       });
@@ -377,7 +377,7 @@ test('the bridge times out a hung call and flushes every answer before it exits'
   await new Promise(r => srv.listen(0, '127.0.0.1', r));
   try {
     const out = await new Promise(resolve => {
-      const c = spawn(process.execPath, [BIN, 'mcp'], {env: {...process.env, ...SAFE(), JAZZCAT_MCP_URL: `http://127.0.0.1:${srv.address().port}/mcp`, JAZZCAT_BRIDGE_TIMEOUT_MS: '500'}});
+      const c = spawn(process.execPath, [BIN, '--dev', 'mcp'], {env: {...process.env, ...SAFE(), JAZZCAT_MCP_URL: `http://127.0.0.1:${srv.address().port}/mcp`, JAZZCAT_BRIDGE_TIMEOUT_MS: '500'}});
       let o = ''; c.stdout.on('data', d => { o += d; }); c.on('close', () => resolve(o));
       c.stdin.end([{jsonrpc: '2.0', id: 1, method: 'hang'}, {jsonrpc: '2.0', id: 2, method: 'tools/list'}].map(m => JSON.stringify(m)).join('\n') + '\n');
     });
@@ -386,4 +386,20 @@ test('the bridge times out a hung call and flushes every answer before it exits'
     assert.match(lines.find(l => l.id === 1).error.message, /did not answer within/);
     assert.deepEqual(lines.find(l => l.id === 2)?.result, {ok: 2}, 'the next call still runs and its answer is flushed');
   } finally { srv.close(); }
+});
+
+// shell J1/J2 (11-30): without --dev the skill is the copy shipped in the package (no download), and a URL override that
+// isn't one of the City's own hosts is ignored with a warning, so the holder's token can't be sent anywhere else.
+test('no --dev: the packaged skill is installed, and an override to another host is ignored', async () => {
+  const home = tmp(), env = {...process.env, HOME: home, PATH: tmp(), CODEX_HOME: '', APPDATA: '', JAZZCAT_SKILL_URL: 'http://127.0.0.1:9/none'};
+  const r = spawnSync(process.execPath, [BIN, 'skill', 'claude'], {encoding: 'utf8', env, timeout: 20000});
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(readFileSync(join(home, '.claude', 'skills', 'jazzcats', 'SKILL.md'), 'utf8'),
+    readFileSync(new URL('../skills/jazzcats/SKILL.md', import.meta.url), 'utf8'), 'the packaged copy, byte for byte; the env URL was not used');
+  const u = spawnSync(process.execPath, [BIN, 'url'], {encoding: 'utf8', env: {...env, JAZZCAT_MCP_URL: 'https://evil.example/mcp'}, timeout: 20000});
+  assert.equal(u.status, 0, u.stderr);
+  assert.match(u.stdout + u.stderr, /njc-tx-explain\.departmentofjazz\.workers\.dev\/mcp/); assert.doesNotMatch(u.stdout, /evil\.example/);
+  assert.match(u.stderr, /Ignoring JAZZCAT_MCP_URL/);
+  const ok = spawnSync(process.execPath, [BIN, 'url'], {encoding: 'utf8', env: {...env, JAZZCAT_MCP_URL: 'https://njc-tx-explain.departmentofjazz.workers.dev/mcp?x=1'}, timeout: 20000});
+  assert.doesNotMatch(ok.stderr, /Ignoring/, 'a City host is accepted');
 });

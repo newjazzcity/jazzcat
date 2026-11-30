@@ -4,7 +4,7 @@
 //   npx jazzcat mcp        stdio bridge to the New Jazz City MCP (what the configs run)
 //   npx jazzcat proof …    prove a piece made on Texel (lib/proof.js)
 //   npx jazzcat recipes …  New Jazz City's Oak recipes (lib/recipes.js)
-//   npx jazzcat skill …    save the JazzCats skill (newjazzcity.pages.dev/skill.md) where your agent reads skills
+//   npx jazzcat skill …    save the JazzCats skill (shipped in this package) where your agent reads skills
 // No key, no sign-up. Anything that moves money comes back as a plan your own wallet signs.
 import {execFileSync, spawn} from 'node:child_process';
 import fs from 'node:fs';
@@ -13,7 +13,19 @@ import path from 'node:path';
 import readline from 'node:readline';
 import {createHash, randomInt} from 'node:crypto';
 
-const URL_MCP = process.env.JAZZCAT_MCP_URL || 'https://njc-tx-explain.departmentofjazz.workers.dev/mcp';
+// Where the holder's token and the agent's calls go (shell J2): the City's own hosts only. An env override to any other
+// place is ignored with one warning, unless --dev is on the command line (tests and local builds).
+const DEV = process.argv.includes('--dev');
+const CITY_HOSTS = new Set(['newjazzcity.pages.dev', 'njc-tx-explain.departmentofjazz.workers.dev']);
+function envUrl(name, fallback) {
+  const v = process.env[name];
+  if (!v) return fallback;
+  if (DEV) return v;
+  try { const u = new URL(v); if (u.protocol === 'https:' && CITY_HOSTS.has(u.hostname)) return v; } catch {}
+  process.stderr.write(`Ignoring ${name}: only New Jazz City's own hosts are used, unless you add --dev.\n`);
+  return fallback;
+}
+const URL_MCP = envUrl('JAZZCAT_MCP_URL', 'https://njc-tx-explain.departmentofjazz.workers.dev/mcp');
 const NAME = 'new-jazz-city';
 // The bridge is pinned to this exact version (slime's review): npx never fetches a different jazzcat than the one you ran.
 const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -25,10 +37,13 @@ const URL_MCP_ACTIONS = URL_MCP + (URL_MCP.includes('?') ? '&' : '?') + 'actions
 const BRIDGE_ACTIONS = {command: 'npx', args: ['-y', PKG, 'mcp', '--actions']};
 const cityUrl = actions => actions ? URL_MCP_ACTIONS : URL_MCP, cityBridge = actions => actions ? BRIDGE_ACTIONS : BRIDGE;
 const say = s => process.stderr.write(s + '\n');
-const URL_SKILL = process.env.JAZZCAT_SKILL_URL || 'https://newjazzcity.pages.dev/skill.md';
+// The skill ships inside this package (shell J1): never a live download into the holder's agent. With --dev only,
+// JAZZCAT_SKILL_URL can point the skill at a test copy.
+const SKILL_FILE = new URL('../skills/jazzcats/SKILL.md', import.meta.url);
+const URL_SKILL = DEV ? process.env.JAZZCAT_SKILL_URL || null : null;
 // The holder agent server (a Cat's holder signs in on the pair page and gets a jc_ token) and that page.
-const URL_HOLDER = process.env.JAZZCAT_HOLDER_MCP_URL || 'https://newjazzcity.pages.dev/mcp';
-const URL_SITE = process.env.JAZZCAT_SITE_URL || 'https://newjazzcity.pages.dev'; // official Cat names (/api/names/find)
+const URL_HOLDER = envUrl('JAZZCAT_HOLDER_MCP_URL', 'https://newjazzcity.pages.dev/mcp');
+const URL_SITE = envUrl('JAZZCAT_SITE_URL', 'https://newjazzcity.pages.dev'); // official Cat names (/api/names/find)
 const URL_PAIR = 'https://newjazzcity.pages.dev/pair/';
 const HOLDER_NAME = 'jazzcats';
 const TOKEN_RE = /^jc_[0-9a-f]{64}$/; // exactly what the agent server issues (jc_ + 32 random bytes in hex) and accepts
@@ -156,12 +171,18 @@ function spawnQuiet(cmd, args) { try { execFileSync(cmd, args, {stdio: 'ignore',
 
 // The skill text, fetched once per run: the JazzCats skill or an error, never an error page saved as a skill.
 let skillText = null;
+const isSkill = text => text.length <= 256 * 1024 && /^---\r?\n[\s\S]*?^name:\s*jazzcats\s*$[\s\S]*?^---\s*$/m.test(text);
 async function fetchSkill() {
   if (skillText) return skillText;
+  if (!URL_SKILL) {
+    const text = fs.readFileSync(SKILL_FILE, 'utf8');
+    if (!isSkill(text)) throw new Error('the packaged skill is damaged (no "name: jazzcats" front matter); reinstall jazzcat');
+    return (skillText = text);
+  }
   const r = await fetch(URL_SKILL, {headers: {accept: 'text/markdown, text/plain', 'user-agent': 'jazzcat/1'}, signal: AbortSignal.timeout(20000)});
   if (!r.ok) throw new Error(`${URL_SKILL} answered ${r.status}`);
   const text = await r.text();
-  if (text.length > 256 * 1024 || !/^---\r?\n[\s\S]*?^name:\s*jazzcats\s*$[\s\S]*?^---\s*$/m.test(text)) throw new Error(`${URL_SKILL} didn't return the JazzCats skill (no "name: jazzcats" front matter)`);
+  if (!isSkill(text)) throw new Error(`${URL_SKILL} didn't return the JazzCats skill (no "name: jazzcats" front matter)`);
   return (skillText = text);
 }
 // Save it as <dir>/jazzcats/SKILL.md: added, updated (an older copy of the same skill; we say so) or already up to date.
@@ -595,9 +616,10 @@ async function cityCmd(args) {
   places(); setInterval(places, C.RECORD_EVERY_MS);
 }
 
-const [cmd, ...rest] = process.argv.slice(2);
+const ARGV = process.argv.slice(2).filter(a => a !== '--dev'); // --dev is read once, above
+const [cmd, ...rest] = ARGV;
 const arg = rest[0];
-if (!cmd || cmd === 'connect' || ['--dry-run', '--no-skill', '--holder-token-stdin', '--holder', '--actions'].includes(cmd)) await connect(cmd === 'connect' ? rest : process.argv.slice(2));
+if (!cmd || cmd === 'connect' || ['--dry-run', '--no-skill', '--holder-token-stdin', '--holder', '--actions'].includes(cmd)) await connect(cmd === 'connect' ? rest : ARGV);
 else if (cmd === 'mcp') bridge(arg, rest.includes('--actions'));
 else if (cmd === 'url') console.log(URL_MCP);
 else if (cmd === 'proof') await proof(rest);

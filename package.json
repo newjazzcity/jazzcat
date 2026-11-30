@@ -29,7 +29,8 @@
     "recipes",
     "examples",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "skills"
   ],
   "oakProject": "new-jazz-city",
   "engines": {
