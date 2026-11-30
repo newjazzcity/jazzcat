@@ -189,7 +189,7 @@ async function skill(args) {
 let input = null;
 function nextLine({hidden = false} = {}) {
   if (!input) {
-    input = {lines: [], waiters: [], muted: false, rl: readline.createInterface({input: process.stdin, output: process.stderr, terminal: !!process.stdin.isTTY})};
+    input = {lines: [], waiters: [], muted: false, rl: readline.createInterface({input: process.stdin, output: process.stderr, terminal: !!process.stdin.isTTY, historySize: 0})};
     const w = input.rl._writeToOutput?.bind(input.rl);
     if (w) input.rl._writeToOutput = s => { if (!input.muted) w(s); };
     input.rl.on('line', l => input.waiters.length ? input.waiters.shift()(l) : input.lines.push(l));
@@ -239,7 +239,7 @@ async function holderIntake(token) {
     bullishOn: 'What are you bullish on on-chain?',
     projects: 'Which projects or communities do you like?',
   };
-  say('\nYour Cat can reflect you. The profile is private to your paired session and you can edit or delete it any time.');
+  say('\nYour Cat can reflect you. The profile is private to this holder and Cat. Apps you authorize for profile access can read it. You can edit or delete it any time.');
   clearTerminalInput();
   let start;
   do {
