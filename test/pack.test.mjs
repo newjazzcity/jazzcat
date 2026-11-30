@@ -5,7 +5,9 @@ import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 
 const ROOT = new URL('..', import.meta.url).pathname;
-const [packed] = JSON.parse(execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], {cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']}));
+// npm 10 prints [ {...} ]; npm 12 prints { "jazzcat": {...} }. Read either shape (the publish workflow runs npm@latest).
+const out = JSON.parse(execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], {cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']}));
+const packed = Array.isArray(out) ? out[0] : out.name ? out : out.jazzcat ?? Object.values(out)[0];
 const ALLOWED = /^(bin\/jazzcat\.mjs|lib\/[a-z]+\.(js|d\.ts)|recipes\/[a-z0-9-]{1,40}\.recipe\.json|examples\/[a-z-]+\.mjs|skills\/jazzcats\/SKILL\.md|README\.md|LICENSE|package\.json)$/;
 const NEVER = [/\/srv\//, /\/home\//, /\/Users\//, /\/run\/njc/, /njc-private/, /jazzcats-private/, /private_key/i, /seed phrase:/i, /mnemonic/i,
   /sk-orb/, /ghp_[A-Za-z0-9]/, /github_pat_/, /x-access-token/, /BEGIN [A-Z ]*PRIVATE KEY/, /npm_[A-Za-z0-9]{20,}/, /\bAKIA[0-9A-Z]{16}\b/, /cf-wrangler/, /(^|[\s'"`/])\.env(\.[a-z]+)?\b/m];
