@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import {createHash} from 'node:crypto';
+import {createHash, randomInt} from 'node:crypto';
 
 const URL_MCP = process.env.JAZZCAT_MCP_URL || 'https://njc-tx-explain.departmentofjazz.workers.dev/mcp';
 const NAME = 'new-jazz-city';
@@ -189,7 +189,7 @@ async function skill(args) {
 let input = null;
 function nextLine({hidden = false} = {}) {
   if (!input) {
-    input = {lines: [], waiters: [], muted: false, rl: readline.createInterface({input: process.stdin, output: process.stderr, terminal: !!process.stdin.isTTY})};
+    input = {lines: [], waiters: [], muted: false, rl: readline.createInterface({input: process.stdin, output: process.stderr, terminal: !!process.stdin.isTTY, historySize: 0})};
     const w = input.rl._writeToOutput?.bind(input.rl);
     if (w) input.rl._writeToOutput = s => { if (!input.muted) w(s); };
     input.rl.on('line', l => input.waiters.length ? input.waiters.shift()(l) : input.lines.push(l));
@@ -197,8 +197,9 @@ function nextLine({hidden = false} = {}) {
   }
   if (input.lines.length) return Promise.resolve(input.lines.shift());
   if (input.closed) return Promise.resolve(null);
-  input.muted = hidden && !!process.stdin.isTTY;
-  return new Promise(r => input.waiters.push(l => { if (input.muted) process.stderr.write('\n'); input.muted = false; r(l); }));
+  // Once a private prompt starts, never echo later lines from the same paste.
+  input.muted ||= hidden && !!process.stdin.isTTY;
+  return new Promise(r => input.waiters.push(l => { if (input.muted) process.stderr.write('\n'); r(l); }));
 }
 async function ask(q, opts) { process.stderr.write(q); const l = await nextLine(opts); return l == null ? null : l.trim(); }
 const closeInput = () => { input?.rl.close(); };
@@ -209,15 +210,79 @@ function openBrowser(url) {
   try { const c = spawn(cmd, args, {stdio: 'ignore', detached: true}); c.on('error', () => {}); c.unref(); return true; } catch { return false; }
 }
 // A token opens a session when the agent server lists more than `about` for it.
-async function tokenWorks(token) {
+async function holderRpc(token, method, params) {
   try {
-    const r = await fetch(URL_HOLDER, {method: 'POST', headers: {'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${token}`, 'user-agent': 'jazzcat/1'},
-      body: JSON.stringify({jsonrpc: '2.0', id: 1, method: 'tools/list', params: {}}), signal: AbortSignal.timeout(20000)});
+    const r = await fetch(URL_HOLDER, {method: 'POST', redirect: 'manual', headers: {'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${token}`, 'user-agent': 'jazzcat/1'},
+      body: JSON.stringify({jsonrpc: '2.0', id: 1, method, params}), signal: AbortSignal.timeout(20000)});
+    if (!r.ok) return null;
     const text = await r.text(), data = (r.headers.get('content-type') || '').includes('text/event-stream') ? text.split('\n').filter(l => l.startsWith('data:')).map(l => l.slice(5)).join('') : text;
-    const tools = JSON.parse(data)?.result?.tools || [];
-    return tools.some(t => t.name !== 'about');
-  } catch { return false; }
+    return JSON.parse(data)?.result ?? null;
+  } catch { return null; }
 }
+
+function clearTerminalInput() {
+  if (!process.stdin.isTTY || !input) return;
+  input.lines.length = 0;
+  input.rl.write(null, {ctrl: true, name: 'e'});
+  input.rl.write(null, {ctrl: true, name: 'u'});
+}
+
+async function holderIntake(token) {
+  const profile = args => holderRpc(token, 'tools/call', {name: 'cat_profile', arguments: args});
+  const current = await profile({});
+  const cats = current?.structuredContent?.intake?.cats;
+  if (!Array.isArray(cats) || !cats.length || cats.some(cat => !Number.isSafeInteger(cat) || cat < 1 || cat > 5678)) return;
+  const questions = {
+    goals: 'What are you working toward?',
+    catWork: 'What would you like your Cats to do for you?',
+    cityGoals: 'What would you like to do in New Jazz City?',
+    bullishOn: 'What are you bullish on on-chain?',
+    projects: 'Which projects or communities do you like?',
+  };
+  say('\nYour Cat can reflect you. The profile is private to this holder and Cat. Apps you authorize for profile access can read it. You can edit or delete it any time.');
+  // Readline keeps a kill ring separate from its history. Discard the token reader
+  // so terminal editing cannot bring any part of a credential into a profile answer.
+  closeInput();
+  input = null;
+  let start;
+  do {
+    start = await ask('Answer five short questions now? (y/N) ', {hidden: true});
+    if (start == null) return;
+    if (start === '' || /^n(o)?$/i.test(start)) return;
+    if (!/^y(es)?$/i.test(start)) say('Please say yes to answer the questions, or no to skip.');
+  } while (!/^y(es)?$/i.test(start));
+  const answers = {};
+  say('Press Enter to skip a question. Your answers stay hidden here. Leave out keys and other secrets.');
+  for (const [key, question] of Object.entries(questions)) {
+    let value;
+    do {
+      value = await ask(question + ' ', {hidden: true});
+      if (value == null) return;
+      if (value.length > 500) say('Please shorten that answer to 500 characters or skip it.');
+    } while (value.length > 500);
+    if (value) answers[key] = value;
+  }
+  if (!Object.keys(answers).length) return;
+  // A multiline paste can fill fields, but cannot also confirm saving.
+  clearTerminalInput();
+  // A fresh confirmation cannot be supplied by text prepared before the
+  // final prompt, even if the terminal delivers that paste in several chunks.
+  say(`These answers will be saved for ${cats.map(cat => 'JazzCat #' + cat).join(', ')}.`);
+  const approval = `Save my profile ${randomInt(100000, 1000000)}`;
+  let confirmed;
+  do {
+    confirmed = await ask(`To save these answers, say “${approval}”. Press Enter to skip. `);
+    if (confirmed == null) return;
+    if (confirmed === '') return;
+    if (confirmed.replace(/[.!]$/, '').toLowerCase() === approval.toLowerCase()) break;
+    say('That didn’t match. Your answers are still here if you want to try again.');
+  } while (true);
+  const saved = await profile({operation: 'save', cats, answers});
+  say(saved?.structuredContent?.saved
+    ? 'Your Cat profile is saved. You can ask your agent to change or delete it.'
+    : 'Your Cat profile could not be saved. You can try again with your agent.');
+}
+
 // A file that holds the token is readable by its owner only (an existing file keeps its mode on write, so set it).
 const private_ = f => { try { fs.chmodSync(f, 0o600); } catch {} };
 const HOLDER_BRIDGE = t => ({command: 'npx', args: ['-y', PKG, 'mcp', 'holder'], env: {JAZZCAT_HOLDER_TOKEN: t}});
@@ -281,11 +346,14 @@ async function holderSignIn(clients, {fromStdin}) {
     token = await ask('Paste the jc_ token the page shows (it stays hidden): ', {hidden: true});
   }
   if (!TOKEN_RE.test(token || '')) { say('That is not a jc_ token, so nothing was written. Run npx jazzcat again when you have it.'); return false; }
-  if (!await tokenWorks(token)) { say(`That token didn't open a session (expired or revoked?), so nothing was written. Sign in again on ${URL_PAIR}.`); return false; }
+  const listing = await holderRpc(token, 'tools/list', {});
+  const tools = Array.isArray(listing?.tools) ? listing.tools.filter(t => typeof t?.name === 'string') : [];
+  if (!tools.some(t => t.name !== 'about')) { say(`That token didn't open a session (expired or revoked?), so nothing was written. Sign in again on ${URL_PAIR}.`); return false; }
   say('Your Cat is signed in:');
   let any = false;
   for (const c of clients) { const r = holderEntry(c, token); if (['added', 'replaced'].includes(r.status)) any = true; say(line(AGENTS[c].label, HOLDER_NAME, r)); }
   say(`Revoke it any time on ${URL_PAIR} (your sign-ins, Revoke). Access also ends by itself when the Cat is sold: the server checks who holds it.`);
+  if (any && !fromStdin && process.stdin.isTTY && tools.some(tool => tool.name === 'cat_profile')) await holderIntake(token);
   return any;
 }
 
