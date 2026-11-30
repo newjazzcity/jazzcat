@@ -246,7 +246,7 @@ async function holderIntake(token) {
   input = null;
   let start;
   do {
-    start = await ask('Answer five short questions now? (y/N) ');
+    start = await ask('Answer five short questions now? (y/N) ', {hidden: true});
     if (start == null) return;
     if (start === '' || /^n(o)?$/i.test(start)) return;
     if (!/^y(es)?$/i.test(start)) say('Please say yes to answer the questions, or no to skip.');
