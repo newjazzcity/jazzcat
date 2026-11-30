@@ -123,7 +123,7 @@ Give your Claude, Muse, Grok bot or Codex a Cat and it can mint for the Cat at o
 
 ## Mint
 
-OpenSea: the allowlist at 0.01 ETH (up to 9 per wallet) until Dec 3, 11:15 AM ET, then public at 0.015 ETH, up to 9 per wallet: https://opensea.io/collection/jazzcats-542414211. Every Cat mints sealed. The reveal follows mint-out and an onchain shuffle.
+This skill ships inside the jazzcat package, so it carries no dates or prices that change. For the current mint (dates, price and limits), read the live page: https://opensea.io/collection/jazzcats-542414211. Every Cat mints sealed. The reveal follows mint-out and an onchain shuffle.
 
 ## Links
 
