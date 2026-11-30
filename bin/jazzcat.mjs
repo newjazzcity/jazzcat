@@ -499,7 +499,7 @@ async function recipesCmd(args) {
 // JAZZCAT_CITY_FIXTURE may carry {names: {<name>: <cat>}, lead: <cat>} for tests (never the network then).
 async function resolveGoCat(arg, {fixture, max, fromStdin = false}) {
   if (arg == null) {
-    const token = process.env.JAZZCAT_HOLDER_TOKEN || (fromStdin ? await readStdinToken() : '');
+    const token = fromStdin ? await readStdinToken() : process.env.JAZZCAT_HOLDER_TOKEN || ''; // an explicit stdin token wins
     if (!TOKEN_RE.test(token)) return {error: 'No Cat given, and no holder sign-in to find your lead Cat. Give a number or a name, or pass your jc_ token on stdin with --holder-token-stdin (or set JAZZCAT_HOLDER_TOKEN). npx jazzcat --holder signs you in.'};
     const about = fixture ? (fixture.leadUnreachable ? null : {structuredContent: {session: fixture.lead == null ? undefined : {lead: fixture.lead}}}) : await holderRpc(token, 'tools/call', {name: 'about', arguments: {}});
     if (!about) return {error: 'Couldn\'t reach the holder server just now to find your lead Cat. Try again in a moment, or give a number or a name.'};
