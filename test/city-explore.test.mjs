@@ -162,7 +162,30 @@ test('jazzcat city --go N: line mode prints only that Cat\'s lines, from before 
   const all = run();
   assert.equal(all.status, 0); assert.doesNotMatch(all.stdout, /»|JazzCat #1 sealed/, 'without --go: v0, the newest 12 of the feed');
   assert.equal((all.stdout.match(/JazzCat #3 sealed/g) || []).length, 12);
-  for (const bad of [['--go'], ['--go', 'x'], ['--go', '0'], ['--go', '5679']]) {
+  for (const bad of [['--go', '0'], ['--go', '5679'], ['--go', 'x']]) {
     const r = run(...bad); assert.equal(r.status, 2, bad.join(' ')); assert.match(r.stderr, /usage: jazzcat city --go/);
   }
+  const noToken = spawnSync(process.execPath, [BIN, 'city', '--once', '--line', '--go'], {encoding: 'utf8', timeout: 20000, env: {...env, JAZZCAT_HOLDER_TOKEN: ''}});
+  assert.equal(noToken.status, 2); assert.match(noToken.stderr, /no holder sign-in to find your lead Cat/);
+});
+
+test('jazzcat city --go <name> follows the named Cat; --go alone follows the holder\'s lead Cat', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jc-go-')), file = path.join(dir, 'f.json'), t = Date.now();
+  const ev = [{kind: 'call-sealed', token: 1, tx: '0xa1', callId: 1, block: 1, time: t - 600e3, line: 'JazzCat #1 sealed call #1 in the Call Book'},
+    {kind: 'call-sealed', token: 3, tx: '0xb1', callId: 2, block: 2, time: t - 300e3, line: 'JazzCat #3 sealed call #2'}];
+  fs.writeFileSync(file, JSON.stringify({economy: {asOfBlock: 50, events: ev}, tail: {logs: []}, names: {Downbeat: 1}, lead: 3}));
+  const env = {...process.env, JAZZCAT_CITY_FIXTURE: file, JAZZCAT_HOLDER_TOKEN: 'jc_' + 'a'.repeat(64)};
+  const run = (...a) => spawnSync(process.execPath, [BIN, 'city', '--once', '--line', ...a], {encoding: 'utf8', timeout: 20000, env});
+  const named = run('--go', 'downbeat');
+  assert.equal(named.status, 0, named.stderr); assert.match(named.stdout, /» Following JazzCat #1/); assert.doesNotMatch(named.stdout, /JazzCat #3/);
+  const lead = run('--go');
+  assert.equal(lead.status, 0, lead.stderr); assert.match(lead.stdout, /» Following JazzCat #3/); assert.doesNotMatch(lead.stdout, /JazzCat #1 sealed/);
+  const unknown = run('--go', 'Nobody');
+  assert.equal(unknown.status, 2); assert.match(unknown.stderr, /No Cat is named "Nobody"/);
+  const stdin = spawnSync(process.execPath, [BIN, 'city', '--once', '--line', '--go', '--holder-token-stdin'], {encoding: 'utf8', timeout: 20000,
+    env: {...env, JAZZCAT_HOLDER_TOKEN: ''}, input: 'jc_' + 'b'.repeat(64) + '\n'});
+  assert.equal(stdin.status, 0, stdin.stderr); assert.match(stdin.stdout, /» Following JazzCat #3/);
+  fs.writeFileSync(file, JSON.stringify({economy: {asOfBlock: 50, events: ev}, tail: {logs: []}, leadUnreachable: true}));
+  const down = run('--go');
+  assert.equal(down.status, 2); assert.match(down.stderr, /Couldn't reach the holder server/);
 });

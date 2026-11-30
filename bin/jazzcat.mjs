@@ -28,6 +28,7 @@ const say = s => process.stderr.write(s + '\n');
 const URL_SKILL = process.env.JAZZCAT_SKILL_URL || 'https://newjazzcity.pages.dev/skill.md';
 // The holder agent server (a Cat's holder signs in on the pair page and gets a jc_ token) and that page.
 const URL_HOLDER = process.env.JAZZCAT_HOLDER_MCP_URL || 'https://newjazzcity.pages.dev/mcp';
+const URL_SITE = process.env.JAZZCAT_SITE_URL || 'https://newjazzcity.pages.dev'; // official Cat names (/api/names/find)
 const URL_PAIR = 'https://newjazzcity.pages.dev/pair/';
 const HOLDER_NAME = 'jazzcats';
 const TOKEN_RE = /^jc_[0-9a-f]{64}$/; // exactly what the agent server issues (jc_ + 32 random bytes in hex) and accepts
@@ -489,16 +490,46 @@ async function recipesCmd(args) {
 //   --line   feed lines only, even on a terminal
 //   --explore  preview, off by default: /look <place> says what is at a place now (city_map + the live feed), /go cat N
 //              follows one Cat (/go off stops). Read only, like the rest.
-//   --go <N>   start following JazzCat #N (implies --explore); in line mode, print only that Cat's lines
+//   --go [N|name]   start following a Cat (implies --explore): its number, its official name, or nothing for your lead
+//              Cat (the holder sign-in's lowest number); in line mode, print only that Cat's lines
 // /cat N: where a Cat last acted, what it did, its days left in the City (its record + /enter standing; read only).
 // JAZZCAT_CITY_FIXTURE=<file with {economy, tail, records?, standing?, cityMap?}> reads that instead of the network (tests).
+// --go: a number, an official name (the site's /api/names/find, live names only) or nothing: the holder's lead Cat (the
+// lowest number the holder sign-in covers, from the holder server's about; the jc_ token from JAZZCAT_HOLDER_TOKEN, never printed).
+// JAZZCAT_CITY_FIXTURE may carry {names: {<name>: <cat>}, lead: <cat>} for tests (never the network then).
+async function resolveGoCat(arg, {fixture, max, fromStdin = false}) {
+  if (arg == null) {
+    const token = fromStdin ? await readStdinToken() : process.env.JAZZCAT_HOLDER_TOKEN || ''; // an explicit stdin token wins
+    if (!TOKEN_RE.test(token)) return {error: 'No Cat given, and no holder sign-in to find your lead Cat. Give a number or a name, or pass your jc_ token on stdin with --holder-token-stdin (or set JAZZCAT_HOLDER_TOKEN). npx jazzcat --holder signs you in.'};
+    const about = fixture ? (fixture.leadUnreachable ? null : {structuredContent: {session: fixture.lead == null ? undefined : {lead: fixture.lead}}}) : await holderRpc(token, 'tools/call', {name: 'about', arguments: {}});
+    if (!about) return {error: 'Couldn\'t reach the holder server just now to find your lead Cat. Try again in a moment, or give a number or a name.'};
+    const lead = about.structuredContent?.session?.lead;
+    return Number.isInteger(lead) && lead >= 1 && lead <= max ? {cat: lead} : {error: 'Your holder sign-in has ended or covers no Cat. Sign in again: npx jazzcat --holder'};
+  }
+  const s = String(arg).trim();
+  if (/^\d+$/.test(s)) { const n = Number(s); return n >= 1 && n <= max ? {cat: n} : {error: `JazzCat numbers run from 1 to ${max}.`}; }
+  if (!s || s.length > 32) return {error: 'A Cat\'s official name is 2 to 32 characters.'};
+  if (fixture) { const hit = Object.entries(fixture.names || {}).find(([k]) => k.toLowerCase() === s.toLowerCase()); return hit ? {cat: Number(hit[1])} : {error: `No Cat is named "${s}".`}; }
+  try {
+    const r = await fetch(`${URL_SITE}/api/names/find?name=${encodeURIComponent(s)}`, {headers: {accept: 'application/json', 'user-agent': 'jazzcat-city/1'}, signal: AbortSignal.timeout(20000)});
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 200 && Number.isInteger(j.cat) && j.cat >= 1 && j.cat <= max) return {cat: j.cat};
+    if (r.status === 404) return {error: `No Cat is named "${s}".`};
+  } catch {}
+  return {error: 'Couldn\'t check that name just now. Try again in a moment, or use the Cat\'s number.'};
+}
 async function cityCmd(args) {
   const C = await import('../lib/city.js'), {NewJazzCity} = await import('../lib/sdk.js');
   const once = args.includes('--once'), lineMode = args.includes('--line') || !process.stdout.isTTY;
-  const goAt = args.indexOf('--go'), goCat = goAt >= 0 ? Number(args[goAt + 1]) : null;
-  if (goAt >= 0 && !(Number.isInteger(goCat) && goCat >= 1 && goCat <= C.CATS)) { console.error(`usage: jazzcat city --go <JazzCat number, 1 to ${C.CATS}>`); process.exit(2); }
-  const explore = args.includes('--explore') || goAt >= 0;
   const fixture = process.env.JAZZCAT_CITY_FIXTURE ? JSON.parse(fs.readFileSync(process.env.JAZZCAT_CITY_FIXTURE, 'utf8')) : null;
+  const goAt = args.indexOf('--go'), goArg = goAt >= 0 && args[goAt + 1] != null && !args[goAt + 1].startsWith('--') ? args[goAt + 1] : null;
+  let goCat = null;
+  if (goAt >= 0) {
+    const r = await resolveGoCat(goArg, {fixture, max: C.CATS, fromStdin: args.includes('--holder-token-stdin')});
+    if (r.error) { console.error(r.error); console.error(`usage: jazzcat city --go <JazzCat number 1 to ${C.CATS}, or its official name; leave it out for your lead Cat>`); process.exit(2); }
+    goCat = r.cat;
+  }
+  const explore = args.includes('--explore') || goAt >= 0;
   const get = async url => fixture ? (url.startsWith(C.ECONOMY_URL) ? fixture.economy : fixture.tail)
     : (await fetch(url, {headers: {'user-agent': 'jazzcat-city/1'}, signal: AbortSignal.timeout(20000)})).json();
   // Records and City standings (/cat N, the house Cats' last places): from the fixture when testing, else the network.
