@@ -180,6 +180,38 @@ async function holderServer() {
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   return {server, seen, env: {JAZZCAT_HOLDER_MCP_URL: `http://127.0.0.1:${server.address().port}/mcp`}};
 }
+test('piped holder setup can connect but cannot start or save a private intake', async () => {
+  const home = holderHome(), writes = [];
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const call = JSON.parse(Buffer.concat(chunks).toString());
+    const auth = req.headers.authorization === `Bearer ${GOOD}`;
+    let result = {};
+    if (auth && call.method === 'tools/list') result = {tools: [{name: 'cat_profile'}]};
+    if (auth && call.method === 'tools/call') {
+      const args = call.params.arguments;
+      if (args.operation === 'save') {
+        writes.push(args);
+        result = {structuredContent: {saved: true}};
+      } else result = {structuredContent: {intake: {cats: [4, 5]}}};
+    }
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({jsonrpc: '2.0', id: 1, result}));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const env = {HOME: home, PATH: tmp(), JAZZCAT_HOLDER_MCP_URL: `http://127.0.0.1:${server.address().port}/mcp`};
+  const setup = ['connect', 'codex', '--no-skill', '--holder'];
+  const input = (confirm) => ['yes', GOOD, 'yes', 'Write music', 'Find research jobs', 'Meet artists', '', 'Local bands', confirm, ''].join('\n');
+  try {
+    const connected = await spawnIn(setup, env, input('Save my profile.'));
+    assert.equal(connected.status, 0);
+    assert.match(connected.stderr, /Your Cat is signed in/);
+    assert.doesNotMatch(connected.stderr + connected.stdout, /Write music|jc_a1b2c3d4|What are you working toward/);
+    assert.deepEqual(writes, []);
+  } finally { server.close(); }
+});
+
 function holderHome() {
   const home = tmp();
   for (const d of [['.codex'], ['.cursor'], ['.config', 'Code', 'User'], ['.config', 'Claude']]) mkdirSync(join(home, ...d), {recursive: true});
