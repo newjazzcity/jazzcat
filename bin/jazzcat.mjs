@@ -497,11 +497,13 @@ async function recipesCmd(args) {
 // --go: a number, an official name (the site's /api/names/find, live names only) or nothing: the holder's lead Cat (the
 // lowest number the holder sign-in covers, from the holder server's about; the jc_ token from JAZZCAT_HOLDER_TOKEN, never printed).
 // JAZZCAT_CITY_FIXTURE may carry {names: {<name>: <cat>}, lead: <cat>} for tests (never the network then).
-async function resolveGoCat(arg, {fixture, max}) {
+async function resolveGoCat(arg, {fixture, max, fromStdin = false}) {
   if (arg == null) {
-    const token = process.env.JAZZCAT_HOLDER_TOKEN || '';
-    if (!TOKEN_RE.test(token)) return {error: 'No Cat given, and no holder sign-in to find your lead Cat. Give a number or a name, or run with JAZZCAT_HOLDER_TOKEN set (npx jazzcat --holder signs you in).'};
-    const lead = fixture ? fixture.lead : (await holderRpc(token, 'tools/call', {name: 'about', arguments: {}}))?.structuredContent?.session?.lead;
+    const token = process.env.JAZZCAT_HOLDER_TOKEN || (fromStdin ? await readStdinToken() : '');
+    if (!TOKEN_RE.test(token)) return {error: 'No Cat given, and no holder sign-in to find your lead Cat. Give a number or a name, or pass your jc_ token on stdin with --holder-token-stdin (or set JAZZCAT_HOLDER_TOKEN). npx jazzcat --holder signs you in.'};
+    const about = fixture ? (fixture.leadUnreachable ? null : {structuredContent: {session: fixture.lead == null ? undefined : {lead: fixture.lead}}}) : await holderRpc(token, 'tools/call', {name: 'about', arguments: {}});
+    if (!about) return {error: 'Couldn\'t reach the holder server just now to find your lead Cat. Try again in a moment, or give a number or a name.'};
+    const lead = about.structuredContent?.session?.lead;
     return Number.isInteger(lead) && lead >= 1 && lead <= max ? {cat: lead} : {error: 'Your holder sign-in has ended or covers no Cat. Sign in again: npx jazzcat --holder'};
   }
   const s = String(arg).trim();
@@ -523,7 +525,7 @@ async function cityCmd(args) {
   const goAt = args.indexOf('--go'), goArg = goAt >= 0 && args[goAt + 1] != null && !args[goAt + 1].startsWith('--') ? args[goAt + 1] : null;
   let goCat = null;
   if (goAt >= 0) {
-    const r = await resolveGoCat(goArg, {fixture, max: C.CATS});
+    const r = await resolveGoCat(goArg, {fixture, max: C.CATS, fromStdin: args.includes('--holder-token-stdin')});
     if (r.error) { console.error(r.error); console.error(`usage: jazzcat city --go <JazzCat number 1 to ${C.CATS}, or its official name; leave it out for your lead Cat>`); process.exit(2); }
     goCat = r.cat;
   }

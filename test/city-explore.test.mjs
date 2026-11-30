@@ -182,4 +182,10 @@ test('jazzcat city --go <name> follows the named Cat; --go alone follows the hol
   assert.equal(lead.status, 0, lead.stderr); assert.match(lead.stdout, /» Following JazzCat #3/); assert.doesNotMatch(lead.stdout, /JazzCat #1 sealed/);
   const unknown = run('--go', 'Nobody');
   assert.equal(unknown.status, 2); assert.match(unknown.stderr, /No Cat is named "Nobody"/);
+  const stdin = spawnSync(process.execPath, [BIN, 'city', '--once', '--line', '--go', '--holder-token-stdin'], {encoding: 'utf8', timeout: 20000,
+    env: {...env, JAZZCAT_HOLDER_TOKEN: ''}, input: 'jc_' + 'b'.repeat(64) + '\n'});
+  assert.equal(stdin.status, 0, stdin.stderr); assert.match(stdin.stdout, /» Following JazzCat #3/);
+  fs.writeFileSync(file, JSON.stringify({economy: {asOfBlock: 50, events: ev}, tail: {logs: []}, leadUnreachable: true}));
+  const down = run('--go');
+  assert.equal(down.status, 2); assert.match(down.stderr, /Couldn't reach the holder server/);
 });
