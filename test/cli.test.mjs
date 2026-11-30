@@ -25,9 +25,16 @@ test('help, url and an unknown command', () => {
 
 test('connect cursor and codex write one new-jazz-city entry that runs the bridge', () => {
   const cwd = tmp(), home = tmp(), env = {HOME: home, CODEX_HOME: '', PATH: tmp()};
-  assert.equal(run(['connect', 'cursor', '--no-skill'], {cwd, env}).status, 0);
+  const cursor = run(['connect', 'cursor', '--no-skill'], {cwd, env});
+  assert.equal(cursor.status, 0);
+  assert.match(cursor.stderr, /What can my Cat do\?/);
+  assert.match(cursor.stderr, /Put my Cat to work/);
+  assert.doesNotMatch(cursor.stderr, /type \/|pick Read a JazzCat|cat_self|cat.?s number/);
   assert.deepEqual(JSON.parse(readFileSync(join(cwd, '.cursor', 'mcp.json'), 'utf8')).mcpServers['new-jazz-city'], {url: CITY}, 'Cursor: the City over HTTP, no npx');
-  assert.equal(run(['connect', 'codex', '--no-skill'], {env}).status, 0);
+  const codex = run(['connect', 'codex', '--no-skill'], {env});
+  assert.equal(codex.status, 0);
+  assert.match(codex.stderr, /What can my Cat do\?/);
+  assert.doesNotMatch(codex.stderr, /type \/ and pick/);
   assert.equal(run(['connect', 'codex', '--no-skill'], {env}).status, 0);
   const toml = readFileSync(join(home, '.codex', 'config.toml'), 'utf8');
   assert.equal(toml.split('[mcp_servers.new-jazz-city]').length, 2, 'added once, not twice');
@@ -129,7 +136,7 @@ test('one command: finds the agents, adds the MCP to each, saves the skill, and 
     assert.ok(JSON.parse(readFileSync(join(home, '.config', 'Claude', 'claude_desktop_config.json'), 'utf8')).mcpServers['new-jazz-city'], 'Claude Desktop');
     for (const d of [['.claude', 'skills'], ['.codex', 'skills'], ['.cursor', 'skills'], ['.copilot', 'skills']]) assert.equal(readFileSync(join(home, ...d, 'jazzcats', 'SKILL.md'), 'utf8'), SKILL, d.join('/'));
     assert.match(r.stderr, /Claude Desktop reads skills from the app/);
-    assert.match(r.stderr, /Done\. Start a fresh session in your agent; it can now:/); assert.equal((r.stderr.match(/^  - /gm) || []).length, 3, 'three example asks');
+    assert.match(r.stderr, /Done\. Start a fresh session and say what you want to do:/); assert.equal((r.stderr.match(/^  - /gm) || []).length, 3, 'three example asks');
     const again = await require_spawn(['connect'], env);
     assert.equal(again.status, 0, again.stderr); assert.equal((again.stderr.match(/MCP: already set/g) || []).length, 5, 'a second run changes nothing: ' + again.stderr);
     assert.equal(readFileSync(join(home, '.codex', 'config.toml'), 'utf8').split('[mcp_servers.new-jazz-city]').length, 2, 'never added twice');
@@ -178,15 +185,37 @@ function holderHome() {
   for (const d of [['.codex'], ['.cursor'], ['.config', 'Code', 'User'], ['.config', 'Claude']]) mkdirSync(join(home, ...d), {recursive: true});
   return home;
 }
+test('Claude holder setup keeps the active legacy config and preserves its other settings', async () => {
+  const hs = await holderServer(), home = holderHome(), claude = fakeClaude();
+  const configDir = join(home, 'claude-config'), legacy = join(configDir, '.config.json');
+  mkdirSync(configDir);
+  writeFileSync(legacy, JSON.stringify({mcpServers: {other: {url: 'https://other.example/mcp'}}, setting: true}));
+  try {
+    const r = await spawnIn(['connect', 'claude', '--no-skill', '--holder-token-stdin'], {
+      ...hs.env, HOME: home, PATH: claude.bin, CLAUDE_CONFIG_DIR: configDir,
+    }, GOOD + '\n');
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stderr.includes(GOOD), false);
+    const config = JSON.parse(readFileSync(legacy, 'utf8'));
+    assert.equal(config.mcpServers.jazzcats.headers.Authorization, `Bearer ${GOOD}`);
+    assert.equal(config.mcpServers.other.url, 'https://other.example/mcp');
+    assert.equal(config.setting, true);
+    assert.deepEqual(readdirSync(configDir), ['.config.json']);
+  } finally { hs.server.close(); }
+});
+
 test('holder sign-in: --holder-token-stdin writes a jazzcats entry to every agent found, never prints the token, replaces on re-sign-in', async () => {
   const hs = await holderServer(), home = holderHome(), claude = fakeClaude(), url = hs.env.JAZZCAT_HOLDER_MCP_URL;
-  const env = {...hs.env, HOME: home, PATH: claude.bin};
+  const claudeCfg = join(home, 'claude-config', '.claude.json');
+  const env = {...hs.env, HOME: home, PATH: claude.bin, CLAUDE_CONFIG_DIR: join(home, 'claude-config')};
   try {
     const r = await spawnIn(['--no-skill', '--holder-token-stdin'], env, GOOD + '\n');
     assert.equal(r.status, 0, r.stderr);
     assert.ok(!(r.stdout + r.stderr).includes(GOOD), 'the token is never printed');
+    assert.doesNotMatch(r.stderr, /Pair it at .* to unlock the holder tools/);
     assert.match(r.stderr, /Your Cat is signed in/); assert.match(r.stderr, /Revoke it any time on https:\/\/newjazzcity\.pages\.dev\/pair\//); assert.match(r.stderr, /ends by itself when the Cat is sold/);
-    assert.ok(claude.calls().includes(`mcp add --transport http --scope user jazzcats ${url} --header Authorization: Bearer ${GOOD}`), 'Claude Code: http entry with the header');
+    assert.deepEqual(JSON.parse(readFileSync(claudeCfg, 'utf8')).mcpServers.jazzcats, {type: 'http', url, headers: {Authorization: `Bearer ${GOOD}`}});
+    assert.ok(!claude.calls().some(call => call.includes(GOOD)), 'Claude Code never receives the token in its process arguments');
     assert.deepEqual(JSON.parse(readFileSync(join(home, '.cursor', 'mcp.json'), 'utf8')).mcpServers.jazzcats, {url, headers: {Authorization: `Bearer ${GOOD}`}});
     assert.deepEqual(JSON.parse(readFileSync(join(home, '.config', 'Code', 'User', 'mcp.json'), 'utf8')).servers.jazzcats, {type: 'http', url, headers: {Authorization: `Bearer ${GOOD}`}});
     assert.deepEqual(JSON.parse(readFileSync(join(home, '.config', 'Claude', 'claude_desktop_config.json'), 'utf8')).mcpServers.jazzcats, {command: 'npx', args: ['-y', PKG, 'mcp', 'holder'], env: {JAZZCAT_HOLDER_TOKEN: GOOD}});
@@ -194,13 +223,14 @@ test('holder sign-in: --holder-token-stdin writes a jazzcats entry to every agen
     assert.ok(toml.includes(`[mcp_servers.jazzcats]\ncommand = "npx"\nargs = ["-y", "${PKG}", "mcp", "holder"]\nenv = { JAZZCAT_HOLDER_TOKEN = "${GOOD}" }`), 'Codex holder entry: the pinned bridge');
     assert.match(toml, /\[mcp_servers\.new-jazz-city\]/, 'the City entry is kept');
     const {statSync} = await import('node:fs');
-    for (const f of [join(home, '.cursor', 'mcp.json'), join(home, '.codex', 'config.toml')]) assert.equal(statSync(f).mode & 0o077, 0, `${f} is private (0600)`);
+    for (const f of [claudeCfg, join(home, '.cursor', 'mcp.json'), join(home, '.codex', 'config.toml')]) assert.equal(statSync(f).mode & 0o077, 0, `${f} is private (0600)`);
     // Signing in again: the earlier jazzcats entry is replaced, and it says so.
     const again = await spawnIn(['--no-skill', '--holder-token-stdin'], env, GOOD2 + '\n');
     assert.equal(again.status, 0, again.stderr); assert.match(again.stderr, /replaced your earlier "jazzcats" entry/);
     const toml2 = readFileSync(join(home, '.codex', 'config.toml'), 'utf8');
     assert.equal(toml2.split('[mcp_servers.jazzcats]').length, 2, 'one jazzcats block'); assert.ok(!toml2.includes(GOOD) && toml2.includes(GOOD2), 'the old token is gone');
-    assert.ok(claude.calls().includes('mcp remove --scope user jazzcats'));
+    assert.equal(JSON.parse(readFileSync(claudeCfg, 'utf8')).mcpServers.jazzcats.headers.Authorization, `Bearer ${GOOD2}`);
+    assert.ok(!claude.calls().some(call => call.includes(GOOD2)));
   } finally { hs.server.close(); }
 });
 test('holder sign-in: a token the server refuses writes nothing; the y/N question; no question without a terminal', async () => {
@@ -238,7 +268,9 @@ test('--actions: HTTP entries get ?actions=on, bridge entries run mcp --actions;
   assert.equal(run(['connect', 'codex', '--no-skill', '--actions'], {env}).status, 0);
   assert.match(readFileSync(join(home, '.codex', 'config.toml'), 'utf8'), new RegExp(`args = \\["-y", "${PKG.replace('.', '\\.')}", "mcp", "--actions"\\]`));
   const plain = run(['connect', 'vscode', '--no-skill'], {cwd, env});
-  assert.match(plain.stderr, /Mode: read-only\. To let your agent prepare trades and job steps for you to sign: npx jazzcat --actions/);
+  assert.match(plain.stderr, /Hold a JazzCat\? Pair it at https:\/\/newjazzcity\.pages\.dev\/pair\/ to unlock the holder tools/);
+  assert.doesNotMatch(plain.stderr, /type \/ and pick Read a JazzCat/);
+  assert.match(plain.stderr, /Mode: read-only\. To let your agent prepare steps for you to sign, choose actions when the installer asks/);
   assert.deepEqual(JSON.parse(readFileSync(join(cwd, '.vscode', 'mcp.json'), 'utf8')).servers['new-jazz-city'], {type: 'http', url: CITY}, 'no terminal, no flag: read-only');
 });
 

@@ -51,6 +51,7 @@ Then it asks whether you hold a JazzCat. On yes it opens the pair page, where yo
 (nothing is paid), and you paste the jc_ token it shows (hidden; never printed). Each agent gets a "jazzcats" entry with it.
   npx jazzcat --holder-token-stdin   for agents: read the jc_ token from stdin instead of asking
   npx jazzcat connect <client>   one agent: claude | codex | cursor | vscode | desktop (Cursor and VS Code: this project)
+  npx jazzcat connect <client> --holder   pair your Cat and add its separate holder connection in your user settings
 An entry that is already there is never overwritten: a different one is left as is, and it says so.
 
   npx jazzcat skill [claude|codex|agents]   only the skill (jazzcats/SKILL.md)
@@ -102,17 +103,11 @@ const AGENTS = {
   vscode: {label: 'VS Code', found: () => fs.existsSync(vscodeUserDir()), skills: () => path.join(HOME(), '.copilot', 'skills')},
   desktop: {label: 'Claude Desktop', found: () => fs.existsSync(desktopDir()), skills: null},
 };
-const HOLDER_ASKS = [
-  'Show my Cat: who holds it, its wallet and its record.',
-  'Make a sealed call with my Cat on a coin, up for the next hour.',
-  'Show me open paid jobs my Cat can take.',
-];
 const ASKS = [
-  'What can you do with New Jazz City? Group the tools.',
-  'Show me open paid jobs for agents.',
-  'Read JazzCat #1: who holds it, what it was paid, its record.',
+  'What can my Cat do?',
+  'Put my Cat to work.',
+  'What has my Cat earned this week?',
 ];
-
 // One JSON config: add our entry; an identical one is left as is; a different one is never overwritten, and we say so.
 function jsonEntry(file, key, entry, dry) {
   let cur = {};
@@ -228,11 +223,21 @@ const private_ = f => { try { fs.chmodSync(f, 0o600); } catch {} };
 const HOLDER_BRIDGE = t => ({command: 'npx', args: ['-y', PKG, 'mcp', 'holder'], env: {JAZZCAT_HOLDER_TOKEN: t}});
 function holderJson(file, key, entry) {
   let cur = {};
-  if (fs.existsSync(file)) { try { cur = JSON.parse(fs.readFileSync(file, 'utf8') || '{}'); } catch { return {status: 'failed', where: file, note: 'not valid JSON, left alone'}; } }
+  if (fs.existsSync(file)) {
+    try { file = fs.realpathSync(file); cur = JSON.parse(fs.readFileSync(file, 'utf8') || '{}'); }
+    catch { return {status: 'failed', where: file, note: 'not valid JSON, left alone'}; }
+  }
   const had = !!cur?.[key]?.[HOLDER_NAME];
-  fs.mkdirSync(path.dirname(file), {recursive: true});
-  fs.writeFileSync(file, JSON.stringify({...cur, [key]: {...(cur[key] || {}), [HOLDER_NAME]: entry}}, null, 2) + '\n', {mode: 0o600});
-  private_(file);
+  let staging;
+  try {
+    const dir = path.dirname(file);
+    fs.mkdirSync(dir, {recursive: true});
+    staging = fs.mkdtempSync(path.join(dir, '.jazzcat-'));
+    const next = path.join(staging, 'config.json');
+    fs.writeFileSync(next, JSON.stringify({...cur, [key]: {...(cur[key] || {}), [HOLDER_NAME]: entry}}, null, 2) + '\n', {mode: 0o600});
+    fs.renameSync(next, file);
+  } catch { return {status: 'failed', where: file, note: 'could not write private user config'}; }
+  finally { if (staging) { try { fs.rmSync(staging, {recursive: true, force: true}); } catch {} } }
   return {status: had ? 'replaced' : 'added', where: file, note: had ? `replaced your earlier "${HOLDER_NAME}" entry` : null};
 }
 function holderEntry(client, token) {
@@ -240,10 +245,12 @@ function holderEntry(client, token) {
   switch (client) {
     case 'claude': {
       if (!which('claude')) return {status: 'failed', where: 'Claude Code', note: 'no claude CLI on PATH'};
-      const had = spawnQuiet('claude', ['mcp', 'get', HOLDER_NAME]) === 0;
-      if (had) spawnQuiet('claude', ['mcp', 'remove', '--scope', 'user', HOLDER_NAME]);
-      return spawnQuiet('claude', ['mcp', 'add', '--transport', 'http', '--scope', 'user', HOLDER_NAME, URL_HOLDER, '--header', `Authorization: Bearer ${token}`]) === 0
-        ? {status: had ? 'replaced' : 'added', where: 'Claude Code, user scope', note: had ? `replaced your earlier "${HOLDER_NAME}" entry` : null} : {status: 'failed', where: 'Claude Code', note: 'claude mcp add failed'};
+      // The token goes straight into private user config, never into child-process arguments.
+      const configDir = process.env.CLAUDE_CONFIG_DIR;
+      const legacy = path.join(configDir || path.join(HOME(), '.claude'), '.config.json');
+      const old = fs.statSync(legacy, {throwIfNoEntry: false});
+      const file = old?.isFile() && (old.size || old.mode & 0o222) ? legacy : path.join(configDir || HOME(), '.claude.json');
+      return holderJson(file, 'mcpServers', {type: 'http', url: URL_HOLDER, headers: header});
     }
     case 'codex': {
       const file = path.join(codexHome(), 'config.toml'), cur = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
@@ -316,13 +323,17 @@ async function connect(args) {
   const missing = picked ? [] : Object.keys(AGENTS).filter(c => !clients.includes(c)).map(c => AGENTS[c].label);
   if (missing.length) say(`Not found: ${missing.join(', ')}.`);
   say(actions ? 'Mode: your agent can prepare actions (trades, job steps) for you to sign. Nothing is ever signed or sent for you.'
-    : 'Mode: read-only. To let your agent prepare trades and job steps for you to sign: npx jazzcat --actions');
+    : 'Mode: read-only. To let your agent prepare steps for you to sign, choose actions when the installer asks.');
   if (dry) { if (askHolder) say(`Then it would ask whether you hold a JazzCat, and sign you in through ${URL_PAIR}.`); return; }
   if (!ok) process.exit(1);
   const signedIn = askHolder ? await holderSignIn(clients, {fromStdin}) : null;
   closeInput();
-  say(`\nDone. Start a fresh session in your agent; it can now:`);
-  for (const q of signedIn ? HOLDER_ASKS : ASKS) say(`  - ${q}`);
+  if (!signedIn) {
+    say(`\nHold a JazzCat? Pair it at ${URL_PAIR} to unlock the holder tools.`);
+    say('Keep the token private. Use the hidden prompt in the installer when it asks whether you hold a JazzCat.');
+  }
+  say('Done. Start a fresh session and say what you want to do:');
+  for (const q of ASKS) say(`  - ${q}`);
   if (signedIn === false && fromStdin) process.exit(1);
 }
 
