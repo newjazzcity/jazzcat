@@ -307,7 +307,10 @@ async function holderIntake(token) {
 
 // A file that holds the token is readable by its owner only (an existing file keeps its mode on write, so set it).
 const private_ = f => { try { fs.chmodSync(f, 0o600); } catch {} };
-const HOLDER_BRIDGE = t => ({command: 'npx', args: ['-y', PKG, 'mcp', 'holder'], env: {JAZZCAT_HOLDER_TOKEN: t}});
+// A --dev sign-in against a test holder server writes bridges that keep using that same server (never production).
+const DEV_HOLDER = DEV && URL_HOLDER !== 'https://newjazzcity.pages.dev/mcp';
+const HOLDER_BRIDGE = t => ({command: 'npx', args: ['-y', PKG, ...(DEV_HOLDER ? ['--dev'] : []), 'mcp', 'holder'],
+  env: {JAZZCAT_HOLDER_TOKEN: t, ...(DEV_HOLDER ? {JAZZCAT_HOLDER_MCP_URL: URL_HOLDER} : {})}});
 function holderJson(file, key, entry) {
   let cur = {};
   if (fs.existsSync(file)) {
@@ -348,7 +351,7 @@ function holderEntry(client, token) {
       for (const l of lines) { const h = /^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(?:#.*)?$/.exec(l);
         if (h) { const name = h[1].replace(/["']/g, '').replace(/\s*\.\s*/g, '.'); skip = name === `mcp_servers.${HOLDER_NAME}` || name.startsWith(`mcp_servers.${HOLDER_NAME}.`); if (skip) had = true; }
         if (!skip) out.push(l); }
-      const block = `\n[mcp_servers.${HOLDER_NAME}]\ncommand = "npx"\nargs = ["-y", "${PKG}", "mcp", "holder"]\nenv = { JAZZCAT_HOLDER_TOKEN = "${token}" }\n`;
+      const block = `\n[mcp_servers.${HOLDER_NAME}]\ncommand = "npx"\nargs = ["-y", "${PKG}"${DEV_HOLDER ? ', "--dev"' : ''}, "mcp", "holder"]\nenv = { JAZZCAT_HOLDER_TOKEN = "${token}"${DEV_HOLDER ? `, JAZZCAT_HOLDER_MCP_URL = ${JSON.stringify(URL_HOLDER)}` : ''} }\n`;
       fs.mkdirSync(path.dirname(file), {recursive: true}); fs.writeFileSync(file, out.join('\n').replace(/\n+$/, '\n') + block, {mode: 0o600}); private_(file);
       return {status: had ? 'replaced' : 'added', where: file, note: had ? `replaced your earlier "${HOLDER_NAME}" entry` : null};
     }

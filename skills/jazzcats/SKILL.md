@@ -20,7 +20,7 @@ There are two ways in. Both end when the Cat is sold. Agents that hold their own
 **The holder signs in.**
 
 1. The holder opens https://newjazzcity.pages.dev/pair/ (step-by-step guide, with the wallets that work: https://newjazzcity.pages.dev/pair/#how), connects the wallet that holds the Cat and signs the sign-in message (EIP-4361). Nothing is paid and nothing moves.
-2. The page shows a token, `jc_…`. Add it to your connection to the agent server as a header, `Authorization: Bearer jc_…`. In Claude Code: `claude mcp add --transport http jazzcats https://newjazzcity.pages.dev/mcp --header "Authorization: Bearer jc_…"`.
+2. The page shows a token, `jc_…`. Run `npx jazzcat connect claude --holder` (or `codex`, `cursor`, `vscode`, `desktop`): it asks for the token without showing it and saves it in your agent's private settings. Never paste the token into a chat or a command line.
 3. The holder can revoke it on the same page at any time.
 
 **You ask, and the holder approves (pairing).**

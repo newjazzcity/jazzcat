@@ -250,9 +250,9 @@ test('holder sign-in: --holder-token-stdin writes a jazzcats entry to every agen
     assert.ok(!claude.calls().some(call => call.includes(GOOD)), 'Claude Code never receives the token in its process arguments');
     assert.deepEqual(JSON.parse(readFileSync(join(home, '.cursor', 'mcp.json'), 'utf8')).mcpServers.jazzcats, {url, headers: {Authorization: `Bearer ${GOOD}`}});
     assert.deepEqual(JSON.parse(readFileSync(join(home, '.config', 'Code', 'User', 'mcp.json'), 'utf8')).servers.jazzcats, {type: 'http', url, headers: {Authorization: `Bearer ${GOOD}`}});
-    assert.deepEqual(JSON.parse(readFileSync(join(home, '.config', 'Claude', 'claude_desktop_config.json'), 'utf8')).mcpServers.jazzcats, {command: 'npx', args: ['-y', PKG, 'mcp', 'holder'], env: {JAZZCAT_HOLDER_TOKEN: GOOD}});
+    assert.deepEqual(JSON.parse(readFileSync(join(home, '.config', 'Claude', 'claude_desktop_config.json'), 'utf8')).mcpServers.jazzcats, {command: 'npx', args: ['-y', PKG, '--dev', 'mcp', 'holder'], env: {JAZZCAT_HOLDER_TOKEN: GOOD, JAZZCAT_HOLDER_MCP_URL: url}}, 'a --dev sign-in on a test server keeps the bridge on that server');
     const toml = readFileSync(join(home, '.codex', 'config.toml'), 'utf8');
-    assert.ok(toml.includes(`[mcp_servers.jazzcats]\ncommand = "npx"\nargs = ["-y", "${PKG}", "mcp", "holder"]\nenv = { JAZZCAT_HOLDER_TOKEN = "${GOOD}" }`), 'Codex holder entry: the pinned bridge');
+    assert.ok(toml.includes(`[mcp_servers.jazzcats]\ncommand = "npx"\nargs = ["-y", "${PKG}", "--dev", "mcp", "holder"]\nenv = { JAZZCAT_HOLDER_TOKEN = "${GOOD}", JAZZCAT_HOLDER_MCP_URL = ${JSON.stringify(url)} }`), 'Codex holder entry: the pinned bridge, kept on the --dev test server');
     assert.match(toml, /\[mcp_servers\.new-jazz-city\]/, 'the City entry is kept');
     const {statSync} = await import('node:fs');
     for (const f of [claudeCfg, join(home, '.cursor', 'mcp.json'), join(home, '.codex', 'config.toml')]) assert.equal(statSync(f).mode & 0o077, 0, `${f} is private (0600)`);
